@@ -388,7 +388,8 @@ from 19:07 to 20:34, and no step timing spans that window.
 | `-mcpu=apple-m4 -flto` + profile (on the first `0006`) | 1.78 -> 1.74 (+2.2%) | 4.53 -> 4.05 (+10.6%) | not run | built, not gated |
 | **final, gated: `0004`+`0005` from the fixed patch files (`data/engines/g-sleep`), vs the default engine** | 4.22 -> 1.75 (2.4x) | 7.38 -> 4.79 (1.5x) | all four pass | **kept** |
 | **final, gated: `0004`-`0007` from the fixed patch files (`data/engines/g-all`), vs the default engine** | 4.31 -> 1.76 (2.4x) | 7.38 -> 4.08 (1.8x) | all four pass | **kept** |
-| `-mcpu=apple-m4 -flto` + profile on `0004`-`0007` (first versions, `data/engines/f-max2`, on mains) | 1.19 -> 1.18 (+0.8%) | 2.69 -> 2.47 (+8.2%) | not run | built, not gated |
+| **`g-all` + `RH17M_POOL=1`, per label (main session, 24 states, 6 workers, 1 seed, on mains, under load)** | - | - | labels 24/24 identical, see below | pool label-gated; launch default unchanged |
+| `-mcpu=apple-m4 -flto` + profile on `0004`-`0007` (first versions, `data/engines/unfixed-guard/f-max2`, on mains) | 1.19 -> 1.18 (+0.8%) | 2.69 -> 2.47 (+8.2%) | not run | built, not gated |
 
 **Review finding, 2026-11-30 21:45 (Codex, read-only; reproduced here):** the first `0005` took its fast path
 whenever the VM was being resumed at native call depth 2. A native `Sleep` reached as a metamethod
@@ -431,6 +432,36 @@ by `engine/build.sh` from the patch files, default flags: `data/engines/g-sleep`
 Absolute ms/day depend on power: on mains the Mac is about 1.45x faster than on battery for every engine
 (default 2.93 / 4.94, `0004`-`0007` 1.22 / 2.70 ms per game day, fresh / 148 veh); ratios are the same. All
 pairs in the table except the `f-max2` row were measured on battery.
+
+**Second review and third version of `0005`, 2026-11-30 22:15-22:41 (public commit 2e3c91fe).** Codex's
+re-review of the fixed patch (static, "yes with conditions") confirmed the call-instruction guard for
+`_OP_CALL`, `_OP_TAILCALL`, generators and native constructors, and found one more path: a `Sleep` in a script
+thread runs on a second VM, while the guard looked only at the main VM. `newthread` is not registered in the
+standard engine, so neither Codex nor I could reach it; it is closed anyway (the shared state records the VM
+whose native runs innermost, and the fast path needs it to be the resumed VM). One more test (`t[1]++`
+through `_get = Sleep`), 10 in the file now: 10 pass on the default engine and on the patch, the three
+metamethod tests fail on the first `0005`. `g-sleep` and `g-all` were rebuilt from the patch files of 2e3c91fe
+(sha256 3fad8455... and 7e225035...) and **all four gates were run again on those exact binaries, both
+separately**: determinism 5/5 with identical savegames and a mismatching negative control; the whole oracle
+catalog, 1558 of 1558; the test suite, 1088 passed, 4 skipped, 2 xfailed; compare-labels, 12 of 12 identical.
+Step speed was not re-measured after the thread guard (two pointer stores per native call).
+
+**Engine + pool, end to end (measured by the main session, about 22:36-22:40, Mac on mains, these gates
+running at the same time, so the absolute times are under load).** 24 states (the 12 gate states plus 12
+train-split states, one per map, 0-8 vehicles), `rh17m label --workers 6 --seeds 1`, engine `g-all`
+(sha256 7e225035...):
+
+| arm | per label, worker-seconds (total / build / rollouts) | wall for 24 labels |
+|---|---|---|
+| default engine, no pool | 24.5 / 6.2 / 18.3 | 113 s |
+| `g-all`, no pool | 15.7 / 6.2 / 9.5 | 74 s |
+| `g-all`, `RH17M_POOL=1` | 8.9 / 2.3 / 6.5 | 49 s |
+
+Gate for that row: `bench compare-labels`, default vs `g-all` 24 of 24 identical, default vs `g-all` + pool 24
+of 24 identical. With the fast-start branch of the public repo on `PYTHONPATH` (its PR 36): rh17m unit tests
+170 passed, `tests/integration/test_label_engine.py` passed, `rh17m bench pool --count 3` 4 of 4 pooled games
+identical to fresh ones with 1 server start in the pooled arm, load about 540 ms fresh vs about 150 ms pooled.
+Still unticked for the pool: the one-hour memory soak (Phase 3). Not run.
 
 Review conditions on the other two patches (Codex): `0006` changes what the `fps` console command shows on a
 dedicated server (stale values at unlimited speed; no zero timestamps after the rework; a test steps at speed

@@ -179,9 +179,22 @@ bootstrap CI) and in closed-loop games, with weights + card on HF.
         built from the fixed patch files: `data/engines/g-sleep` (`0004`+`0005`) and `data/engines/g-all`
         (`0004`-`0007`): 5/5 savegames identical, 1558/1558 oracle certificates, 1087 tests pass, 12/12 labels.
         Use `g-all` (or `g-sleep`) with `ENGINE=<path>`; the earlier `sleep*` variants have the old guard.
-  - Final, on battery, vs the default engine: fresh 4.31 -> 1.76 ms/day (2.4x), 148 veh 7.38 -> 4.08 (1.8x).
-  - Public repo: branch `engine/fast-forward`, draft PR #35 (pushed, head cb1a397b). This repo: branch
-    `perf/engine-fast-forward` (pushed). The Mac slept 19:07-20:34; long runs need `caffeinate -ims`.
+  - [x] SECOND REVIEW 22:15-22:41: Codex's re-review found one more path in `0005`, a Sleep in a script thread
+        (a second VM; `newthread` is not registered in the standard engine, so it is not reachable). Closed in
+        public commit 2e3c91fe, plus a tenth regression test. `g-sleep` (sha256 3fad8455...) and `g-all`
+        (7e225035...) were rebuilt from that commit's patch files and all four gates passed again on those
+        exact binaries: 5/5 savegames, 1558/1558 certificates, 1088 tests, 12/12 labels.
+  - [x] ENGINE + POOL, label-gated on 24 states by the main session (22:36-22:40, on mains, under load): per
+        label 24.5 worker-s with the default engine, 15.7 with `g-all`, 8.9 with `g-all` + `RH17M_POOL=1`;
+        compare-labels 24/24 identical for both fast arms. The pool's LAUNCH DEFAULT IS UNCHANGED: setting
+        `ENGINE` and `POOL` defaults in `scripts/launch.sh` and restarting the paused pipeline are the user's
+        calls. Still unticked for the pool: the one-hour memory soak (not run).
+  - Trap: `openttd -h` on this dedicated build does not exit and ignores SIGTERM; never use it as a sanity
+    check. Earlier engine builds of this day are in `data/engines/unfixed-guard/` (old guard, do not use).
+  - Final, on battery, vs the default engine: fresh 4.31 -> 1.76 ms/day (2.4x), 148 veh 7.38 -> 4.08 (1.8x)
+    (measured on the second version; not re-measured after the thread guard).
+  - Public repo: branch `engine/fast-forward`, draft PR #35 (pushed, head 2e3c91fe). This repo: branch
+    `perf/engine-fast-forward`, PR #10 (pushed). The Mac slept 19:07-20:34; long runs need `caffeinate -i`.
   - Not done: launch defaults unchanged (no `ENGINE` default), no 25-min labelling window with the new
     engine, the profile-guided build is not gated, nothing measured on Linux in this lane.
 - Now: [→] expert iteration: run the oracle and search policies on the TRAIN maps, train on those decisions,
