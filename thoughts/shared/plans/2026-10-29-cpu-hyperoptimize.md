@@ -363,6 +363,50 @@ erasevolume APFS rh17m-tmp`, export `TMPDIR` for the label windows; detach in `s
 | baseline | 22 workers, taskpolicy -a, uncompressed temp saves | 394 | 5.3 | 60 | - |
 | 2 (partial) | pipelined site search, 24 states, 2 x 5 workers | - | - | 38.8 -> 18.8 | build half: kept; remaining build time is server starts (fork per option) -> Phase 3 |
 
+### Engine speed hillclimb, 2026-11-30 (one server; patches in the public repo, draft PR #35)
+
+Harness: `rh17m bench step`, 365 game days, alternating arms, both arms under `taskpolicy -a`, 5 runs unless
+noted. "Fresh" is the start of arena-train-0201 (512 x 512, no vehicles); "148 veh" is the pinned state
+arena-train-0201.teacher-claude-opus-5-5.w031. The same binary against itself differs by about 2%. Numbers are
+ms per game day, reference -> variant. The Mac was on battery and other agents ran at times; the Mac slept
+from 19:07 to 20:34, and no step timing spans that window.
+
+| lever | fresh | 148 veh | gates | verdict |
+|---|---|---|---|---|
+| baseline: default engine | 4.2-4.6 | 7.3-7.8 | - | - |
+| `0004` stdin poll, default flags (vs default engine) | 4.59 -> 3.94 (+14%) | not re-measured | 2026-10-29 | already kept |
+| `0005` script `Sleep` without a C++ exception (vs `0004`) | 3.80 -> 1.76 (+54%, 2.2x) | 6.99 -> 4.78 (+32%) | all four pass, see below | **kept** |
+| poll every socket and stdin once per 64 ticks while fast-forwarding (on `0005`) | 1.80 -> 1.66 (+7.8%) | 4.70 -> 4.49 (+4.5%) | determinism 5/5 only | dropped: it delays admin reads during a step (a request that was answered ERR_BUSY could be accepted after the step), and it is under 5% on the vehicle state |
+| poll only the idle sockets less often: game listener, UDP, content and coordinator clients (on `0005`) | 1.77 -> 1.70 (+4.0%) | 4.68 -> 4.59 (+1.9%) | not run | dropped: under 5% |
+| `0006` skip the frame rate clock readings on an unlimited-speed dedicated server (on `0005`) | 1.78 -> 1.76 (+1.1%, 7 runs) | 4.81 -> 4.53 (+5.8%, 7 runs) | not run yet | built, not gated |
+| tile loop prefetch, 8 visits ahead (on `0006`) | 1.82 -> 1.74 (+4.4%) | 4.63 -> 4.48 (+3.2%) | not run | dropped on the Mac: under 5%. Untested on an x86 CPU with a small cache; the diff is in `data/engines/dropped/` |
+| `-mcpu=apple-m4` (on `0005`) | -0.6% | +0.2% | - | dropped |
+| `-mcpu=apple-m4 -flto=thin` (on `0005`) | +1.1% | +2.7% | - | dropped: under 5% |
+| `-mcpu=apple-m4 -flto` (on `0005`) | +1.7% | +3.8% | - | dropped alone: under 5% |
+| profile-guided build, default flags (on `0006`) | +1.1% | 4.53 -> 4.26 (+6.0%) | not run | built, not gated |
+| `-mcpu=apple-m4 -flto` + profile (on `0006`) | 1.78 -> 1.74 (+2.2%) | 4.53 -> 4.05 (+10.6%) | not run | built, not gated |
+| **`0004`+`0005`+`0006`, default flags, vs the default engine** | 4.38 -> 1.77 (2.5x) | 7.41 -> 4.54 (1.6x) | `0006` not gated | - |
+
+Gates for `0005` (variant `data/engines/sleep/openttd`, default flags, `0004`+`0005`):
+- `bench determinism`: 5/5 saves of 0-264 vehicles identical after 728 days, including the sha256 of an
+  uncompressed savegame (new in this round: the bridge checksum does not cover the map or the random state).
+  Negative control (another reseed): mismatch in checksum and savegame.
+- `railhead recheck tasks --shard 0/12 --jobs 8`: 130 checked, 0 mismatches.
+- railhead test suite under the variant: 1078 passed, 4 skipped, 2 xfailed.
+- `bench compare-labels`, 12 states of 0-219 vehicles labelled with each engine (1 seed, 6 workers): no
+  differing record. Wall time for the 12 labels: 128.7 s with the default engine, 92.7 s with the variant.
+
+What the profiles said, and how far to trust them: `sample` on the default engine put 47% of the main thread
+in stdin and socket calls and 14% in the GameScript. The measured costs are the other way round: the
+per-tick exception of the GameScript's `Sleep(1)` cost about 2.0 ms per game day (27 us per tick), the stdin
+`select` with a 1 us timeout about 0.65, and all socket polls together about 0.15. The blocking `select`
+skews the samples; build-and-measure is the only number to trust here. Thin LTO does not make unwinding
+slower: with the exception still in, `-mcpu=apple-m4 -flto=thin` was 3.6% faster than default flags.
+
+Profile of the `0005`+`0006` engine (what is left): on the fresh state the tile loop is about 78% of the main
+thread (clear, tree and water tiles), the GameScript about 7%, industries 3%. With 148 aircraft, vehicle
+ticks are about half and the tile loop about a third.
+
 ## Testing Strategy
 
 ### Unit Tests
