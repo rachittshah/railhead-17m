@@ -165,6 +165,16 @@ bootstrap CI) and in closed-loop games, with weights + card on HF.
     pinned. m4lto (flags only) +5-7%. m4lto-poll / pr-check (flags + 0004) +13-19% fresh, +9-17% pinned.
   - Gates for a kept lever: `bench determinism` (5 saves x 728 d, plus the negative control), replay of
     >= 20 public oracle logs, the railhead integration suite, `bench compare-labels`, all under the variant.
+  - [x] `bench step --stock` (two variants head to head) and a savegame digest in `bench determinism` (the
+        bridge checksum has no map or random state; uncompressed saves of one engine are byte-identical).
+  - [x] KEPT, all gates pass (default flags, variant `data/engines/sleep-nopf-vp/openttd`): `0005` script
+        Sleep without a C++ exception (fresh 3.80 -> 1.76 ms/day, 148 veh 6.99 -> 4.78), `0006` no frame
+        rate clock readings (148 veh +5.8%), `0007` no viewport updates for shadows/effects (148 veh +10%).
+        Whole public oracle catalog rechecked under the variant: 1558 of 1558 match.
+  - Dropped (numbers in the plan's Results table): polling sockets less often (both forms), tile loop
+    prefetch, `-mcpu`, thin and full LTO alone. Profile-guided + LTO build: +10.6% on 148 veh, built, not gated.
+  - Public repo: branch `engine/fast-forward`, draft PR #35 (pushed). This repo: branch
+    `perf/engine-fast-forward` (pushed). The Mac slept 19:07-20:34; long runs need `caffeinate -ims`.
 - Now: [→] expert iteration: run the oracle and search policies on the TRAIN maps, train on those decisions,
   then re-run search:3 vs its control: the model's edge over random candidates is the number to move.
   - CORRECTION 2026-11-10: the ~1,300 oracle/search decisions already on disk are all on `-dev-` maps

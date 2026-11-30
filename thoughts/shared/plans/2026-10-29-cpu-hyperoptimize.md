@@ -378,7 +378,8 @@ from 19:07 to 20:34, and no step timing spans that window.
 | `0005` script `Sleep` without a C++ exception (vs `0004`) | 3.80 -> 1.76 (+54%, 2.2x) | 6.99 -> 4.78 (+32%) | all four pass, see below | **kept** |
 | poll every socket and stdin once per 64 ticks while fast-forwarding (on `0005`) | 1.80 -> 1.66 (+7.8%) | 4.70 -> 4.49 (+4.5%) | determinism 5/5 only | dropped: it delays admin reads during a step (a request that was answered ERR_BUSY could be accepted after the step), and it is under 5% on the vehicle state |
 | poll only the idle sockets less often: game listener, UDP, content and coordinator clients (on `0005`) | 1.77 -> 1.70 (+4.0%) | 4.68 -> 4.59 (+1.9%) | not run | dropped: under 5% |
-| `0006` skip the frame rate clock readings on an unlimited-speed dedicated server (on `0005`) | 1.78 -> 1.76 (+1.1%, 7 runs) | 4.81 -> 4.53 (+5.8%, 7 runs) | not run yet | built, not gated |
+| `0006` skip the frame rate clock readings on an unlimited-speed dedicated server (on `0005`) | 1.78 -> 1.76 (+1.1%, 7 runs) | 4.81 -> 4.53 (+5.8%, 7 runs) | all four pass, as a set with `0007` | **kept** |
+| `0007` no viewport updates for shadows, rotors and effect vehicles on a dedicated server (on `0006`) | 1.74 -> 1.73 (+0.6%) | 4.49 -> 4.04 (+10.0%) | all four pass, as a set with `0006` | **kept** |
 | tile loop prefetch, 8 visits ahead (on `0006`) | 1.82 -> 1.74 (+4.4%) | 4.63 -> 4.48 (+3.2%) | not run | dropped on the Mac: under 5%. Untested on an x86 CPU with a small cache; the diff is in `data/engines/dropped/` |
 | `-mcpu=apple-m4` (on `0005`) | -0.6% | +0.2% | - | dropped |
 | `-mcpu=apple-m4 -flto=thin` (on `0005`) | +1.1% | +2.7% | - | dropped: under 5% |
@@ -395,6 +396,13 @@ Gates for `0005` (variant `data/engines/sleep/openttd`, default flags, `0004`+`0
 - railhead test suite under the variant: 1078 passed, 4 skipped, 2 xfailed.
 - `bench compare-labels`, 12 states of 0-219 vehicles labelled with each engine (1 seed, 6 workers): no
   differing record. Wall time for the 12 labels: 128.7 s with the default engine, 92.7 s with the variant.
+
+Gates for `0004`-`0007` together (variant `data/engines/sleep-nopf-vp/openttd`, default flags):
+- `bench determinism`: 5/5 saves identical after 728 days, savegame bytes included; negative control mismatch.
+- `railhead recheck tasks`: the shard 0/12 (130 of 130) and then the whole catalog, 1558 checked, 0 mismatches.
+- railhead test suite under the variant: 1078 passed, 4 skipped, 2 xfailed.
+- `bench compare-labels` on the same 12 states: no differing record. The 12 labels took 63.8 s of labelling
+  (128.7 s with the default engine; 6 workers, 1 seed).
 
 What the profiles said, and how far to trust them: `sample` on the default engine put 47% of the main thread
 in stdin and socket calls and 14% in the GameScript. The measured costs are the other way round: the
