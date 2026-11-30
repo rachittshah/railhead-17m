@@ -153,6 +153,18 @@ bootstrap CI) and in closed-loop games, with weights + card on HF.
     tuning runs too; every choice (variant, sweeps, option weight) was made on the held-out train-map KL.
   - Next for this line: retrofit fine-tune from this export (the loop papers' recipe) and compare 3 seeds +
     A/A against the unlooped incumbent; then the gate.
+- ENGINE SPEED HILLCLIMB 2026-11-30 (in progress; pipeline stays paused; results go in the Results table of
+  `thoughts/shared/plans/2026-10-29-cpu-hyperoptimize.md`):
+  - Goal: one server steps as fast as possible with the game state unchanged. Metric `rh17m bench step`
+    (alternating arms, 5 repeats, 365 days) on a fresh arena-train-0201 start and the 148-vehicle pinned state.
+  - Where: engine patches in a new worktree of the public repo, `~/railhead-fastsim` (branch
+    `engine/fast-forward` off origin/main, uncommitted, no PR). Variant binaries under `data/engines/`.
+    The default engine, the sealed tasks and the default GameScript are not touched.
+  - Rollback: unset `RAILHEAD_OPENTTD` / `ENGINE`; delete the worktree and the variant trees.
+  - Baseline 2026-11-30 (Mac load ~4): same binary vs itself +-2%. Stock 4.2-4.6 ms/day fresh, 7.3-7.8
+    pinned. m4lto (flags only) +5-7%. m4lto-poll / pr-check (flags + 0004) +13-19% fresh, +9-17% pinned.
+  - Gates for a kept lever: `bench determinism` (5 saves x 728 d, plus the negative control), replay of
+    >= 20 public oracle logs, the railhead integration suite, `bench compare-labels`, all under the variant.
 - Now: [→] expert iteration: run the oracle and search policies on the TRAIN maps, train on those decisions,
   then re-run search:3 vs its control: the model's edge over random candidates is the number to move.
   - CORRECTION 2026-11-10: the ~1,300 oracle/search decisions already on disk are all on `-dev-` maps

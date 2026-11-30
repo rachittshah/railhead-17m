@@ -130,6 +130,15 @@ def test_compare_flags_every_field_that_differs():
     assert bench.mismatches(a, {"checksum": {"h": 2, "ticks": 101}, "ticks": 101, "s": 1.0}) == ["checksum", "ticks"]
 
 
+def test_mismatches_compares_the_full_save_when_both_arms_carry_one():
+    """The bridge checksum covers money, loans and vehicles only; the save digest covers the map, the random
+    state and every pool, so a difference there is a mismatch even when the checksum agrees."""
+    a = {"checksum": {"h": 1, "ticks": 100}, "ticks": 100, "save": "aa", "s": 1.0}
+    assert bench.mismatches(a, {**a, "s": 9.0}) == []
+    assert bench.mismatches(a, {**a, "save": "bb"}) == ["save"]
+    assert bench.mismatches(a, {"checksum": {"h": 1, "ticks": 100}, "ticks": 100}) == ["save"]  # one arm has none
+
+
 def test_determinism_passes_when_both_arms_agree(tmp_path):
     saves = [tmp_path / f"s{i}.sav" for i in range(5)]
     rows = bench.measure_determinism(saves, tmp_path / "variant", days=728, arm=fake_arm)
@@ -227,6 +236,21 @@ def test_step_ratio_alternates_arms_and_reports_the_speedup(tmp_path, monkeypatc
     assert calls == ["stock", "variant"] * 3
     assert res["stock_ms_per_day"] == 10.0 and res["variant_ms_per_day"] == 8.5
     assert res["ratio"] == pytest.approx(0.85) and res["faster_pct"] == pytest.approx(15.0)
+
+
+def test_step_ratio_takes_another_reference_engine(tmp_path, monkeypatch):
+    """--stock: the reference arm is the given binary, so two variants can be compared head to head."""
+    seen = []
+
+    def fake_step(savegame, prefix=(), binary=None, days=91, n=3):
+        seen.append(binary)
+        return {"prefix": "", "binary": str(binary), "ms_per_day": 4.0 if binary == tmp_path / "ref" else 2.0}
+
+    monkeypatch.setattr(bench, "measure_step", fake_step)
+    monkeypatch.setattr(bench, "stock_engine", lambda: pytest.fail("the default engine must not be looked up"))
+    res = bench.compare_step(tmp_path / "x.sav", variant=tmp_path / "v", repeat=2, stock=tmp_path / "ref")
+    assert seen == [tmp_path / "ref", tmp_path / "v"] * 2
+    assert res["stock_binary"] == str(tmp_path / "ref") and res["ratio"] == pytest.approx(0.5)
 
 
 # ---------------------------------------------------------------- bench pool
