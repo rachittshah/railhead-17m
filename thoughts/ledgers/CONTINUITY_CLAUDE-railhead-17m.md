@@ -173,8 +173,17 @@ bootstrap CI) and in closed-loop games, with weights + card on HF.
         Whole public oracle catalog rechecked under the variant: 1558 of 1558 match.
   - Dropped (numbers in the plan's Results table): polling sockets less often (both forms), tile loop
     prefetch, `-mcpu`, thin and full LTO alone. Profile-guided + LTO build: +10.6% on 148 veh, built, not gated.
-  - Public repo: branch `engine/fast-forward`, draft PR #35 (pushed). This repo: branch
+  - [x] REVIEW FIX 21:45-22:11: Codex found that the first `0005` also took its fast path for a native Sleep
+        reached as a metamethod (engine exit, reproduced). Fixed in public commit bb824d84 (flag around the
+        call instruction), with 9 regression tests in the public repo. All four gates were repeated on engines
+        built from the fixed patch files: `data/engines/g-sleep` (`0004`+`0005`) and `data/engines/g-all`
+        (`0004`-`0007`): 5/5 savegames identical, 1558/1558 oracle certificates, 1087 tests pass, 12/12 labels.
+        Use `g-all` (or `g-sleep`) with `ENGINE=<path>`; the earlier `sleep*` variants have the old guard.
+  - Final, on battery, vs the default engine: fresh 4.31 -> 1.76 ms/day (2.4x), 148 veh 7.38 -> 4.08 (1.8x).
+  - Public repo: branch `engine/fast-forward`, draft PR #35 (pushed, head cb1a397b). This repo: branch
     `perf/engine-fast-forward` (pushed). The Mac slept 19:07-20:34; long runs need `caffeinate -ims`.
+  - Not done: launch defaults unchanged (no `ENGINE` default), no 25-min labelling window with the new
+    engine, the profile-guided build is not gated, nothing measured on Linux in this lane.
 - Now: [→] expert iteration: run the oracle and search policies on the TRAIN maps, train on those decisions,
   then re-run search:3 vs its control: the model's edge over random candidates is the number to move.
   - CORRECTION 2026-11-10: the ~1,300 oracle/search decisions already on disk are all on `-dev-` maps

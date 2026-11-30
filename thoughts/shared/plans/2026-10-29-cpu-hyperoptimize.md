@@ -384,9 +384,11 @@ from 19:07 to 20:34, and no step timing spans that window.
 | `-mcpu=apple-m4` (on `0005`) | -0.6% | +0.2% | - | dropped |
 | `-mcpu=apple-m4 -flto=thin` (on `0005`) | +1.1% | +2.7% | - | dropped: under 5% |
 | `-mcpu=apple-m4 -flto` (on `0005`) | +1.7% | +3.8% | - | dropped alone: under 5% |
-| profile-guided build, default flags (on `0006`) | +1.1% | 4.53 -> 4.26 (+6.0%) | not run | built, not gated |
-| `-mcpu=apple-m4 -flto` + profile (on `0006`) | 1.78 -> 1.74 (+2.2%) | 4.53 -> 4.05 (+10.6%) | not run | built, not gated |
-| **`0004`+`0005`+`0006`, default flags, vs the default engine** | 4.38 -> 1.77 (2.5x) | 7.41 -> 4.54 (1.6x) | `0006` not gated | - |
+| profile-guided build, default flags (on the first `0006`) | +1.1% | 4.53 -> 4.26 (+6.0%) | not run | built, not gated |
+| `-mcpu=apple-m4 -flto` + profile (on the first `0006`) | 1.78 -> 1.74 (+2.2%) | 4.53 -> 4.05 (+10.6%) | not run | built, not gated |
+| **final, gated: `0004`+`0005` from the fixed patch files (`data/engines/g-sleep`), vs the default engine** | 4.22 -> 1.75 (2.4x) | 7.38 -> 4.79 (1.5x) | all four pass | **kept** |
+| **final, gated: `0004`-`0007` from the fixed patch files (`data/engines/g-all`), vs the default engine** | 4.31 -> 1.76 (2.4x) | 7.38 -> 4.08 (1.8x) | all four pass | **kept** |
+| `-mcpu=apple-m4 -flto` + profile on `0004`-`0007` (first versions, `data/engines/f-max2`, on mains) | 1.19 -> 1.18 (+0.8%) | 2.69 -> 2.47 (+8.2%) | not run | built, not gated |
 
 **Review finding, 2026-11-30 21:45 (Codex, read-only; reproduced here):** the first `0005` took its fast path
 whenever the VM was being resumed at native call depth 2. A native `Sleep` reached as a metamethod
@@ -418,6 +420,32 @@ Gates for the first `0004`-`0007` together (variant `data/engines/sleep-nopf-vp/
 - railhead test suite under the variant: 1078 passed, 4 skipped, 2 xfailed.
 - `bench compare-labels` on the same 12 states: no differing record. The 12 labels took 63.8 s of labelling
   (128.7 s with the default engine; 6 workers, 1 seed).
+
+**Gates repeated on the fixed patch files (public commit bb824d84), 2026-11-30 21:53-22:11.** Two engines built
+by `engine/build.sh` from the patch files, default flags: `data/engines/g-sleep` (`0004`+`0005`) and
+`data/engines/g-all` (`0004`-`0007`). Both, separately:
+- `bench determinism`: 5/5 saves identical after 728 days, savegame bytes included; negative control mismatch.
+- `railhead recheck tasks --jobs 5` over the whole catalog: 1558 checked, 0 mismatches.
+- railhead test suite under the variant, now with the 9 new tests: 1087 passed, 4 skipped, 2 xfailed.
+- `bench compare-labels` on the same 12 states: no differing record.
+Absolute ms/day depend on power: on mains the Mac is about 1.45x faster than on battery for every engine
+(default 2.93 / 4.94, `0004`-`0007` 1.22 / 2.70 ms per game day, fresh / 148 veh); ratios are the same. All
+pairs in the table except the `f-max2` row were measured on battery.
+
+Review conditions on the other two patches (Codex): `0006` changes what the `fps` console command shows on a
+dedicated server (stale values at unlimited speed; no zero timestamps after the rework; a test steps at speed
+100, 0, 100). `0007` must not be used on a server that draws viewports; this repo's dedicated server cannot
+(null blitter), `screenshot minimap` does not use vehicle positions, and cinema close-ups use the GUI build.
+
+Left, ranked (profile of the first `0005`+`0006` engine; shares are `sample` estimates, which were wrong before):
+1. Tile loop, about 78% of a no-vehicle tick (clear, tree, water tiles). The prefetch gave 3-4% here; untried on
+   a small-cache x86 CPU, where the 3 MB map does not fit the cache (diff in `data/engines/dropped/`).
+2. Vehicle ticks, about half of a 148-aircraft tick (aircraft movement, shadows' ground height, smoke).
+3. Profile-guided + LTO build: +8% on the vehicle state, about 1% without vehicles; Mac-only recipe, not gated,
+   and the profile must be retrained on the final patches (`data/engines/pgo`).
+4. GameScript bytecode per tick, about 7% without vehicles; removing it means changing the sealed GameScript.
+5. Socket polls per tick, 2-4% (`select` on the admin and game listeners, UDP `recvfrom`): the safe form
+   (idle sockets only) measured under 5%.
 
 What the profiles said, and how far to trust them: `sample` on the default engine put 47% of the main thread
 in stdin and socket calls and 14% in the GameScript. The measured costs are the other way round: the
