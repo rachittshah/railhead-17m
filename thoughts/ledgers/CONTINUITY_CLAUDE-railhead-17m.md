@@ -153,6 +153,50 @@ bootstrap CI) and in closed-loop games, with weights + card on HF.
     tuning runs too; every choice (variant, sweeps, option weight) was made on the held-out train-map KL.
   - Next for this line: retrofit fine-tune from this export (the loop papers' recipe) and compare 3 seeds +
     A/A against the unlooped incumbent; then the gate.
+- ENGINE SPEED HILLCLIMB 2026-11-30 (in progress; pipeline stays paused; results go in the Results table of
+  `thoughts/shared/plans/2026-10-29-cpu-hyperoptimize.md`):
+  - Goal: one server steps as fast as possible with the game state unchanged. Metric `rh17m bench step`
+    (alternating arms, 5 repeats, 365 days) on a fresh arena-train-0201 start and the 148-vehicle pinned state.
+  - Where: engine patches in a new worktree of the public repo, `~/railhead-fastsim` (branch
+    `engine/fast-forward` off origin/main, uncommitted, no PR). Variant binaries under `data/engines/`.
+    The default engine, the sealed tasks and the default GameScript are not touched.
+  - Rollback: unset `RAILHEAD_OPENTTD` / `ENGINE`; delete the worktree and the variant trees.
+  - Baseline 2026-11-30 (Mac load ~4): same binary vs itself +-2%. Stock 4.2-4.6 ms/day fresh, 7.3-7.8
+    pinned. m4lto (flags only) +5-7%. m4lto-poll / pr-check (flags + 0004) +13-19% fresh, +9-17% pinned.
+  - Gates for a kept lever: `bench determinism` (5 saves x 728 d, plus the negative control), replay of
+    >= 20 public oracle logs, the railhead integration suite, `bench compare-labels`, all under the variant.
+  - [x] `bench step --stock` (two variants head to head) and a savegame digest in `bench determinism` (the
+        bridge checksum has no map or random state; uncompressed saves of one engine are byte-identical).
+  - [x] KEPT, all gates pass (default flags, variant `data/engines/sleep-nopf-vp/openttd`): `0005` script
+        Sleep without a C++ exception (fresh 3.80 -> 1.76 ms/day, 148 veh 6.99 -> 4.78), `0006` no frame
+        rate clock readings (148 veh +5.8%), `0007` no viewport updates for shadows/effects (148 veh +10%).
+        Whole public oracle catalog rechecked under the variant: 1558 of 1558 match.
+  - Dropped (numbers in the plan's Results table): polling sockets less often (both forms), tile loop
+    prefetch, `-mcpu`, thin and full LTO alone. Profile-guided + LTO build: +10.6% on 148 veh, built, not gated.
+  - [x] REVIEW FIX 21:45-22:11: Codex found that the first `0005` also took its fast path for a native Sleep
+        reached as a metamethod (engine exit, reproduced). Fixed in public commit bb824d84 (flag around the
+        call instruction), with 9 regression tests in the public repo. All four gates were repeated on engines
+        built from the fixed patch files: `data/engines/g-sleep` (`0004`+`0005`) and `data/engines/g-all`
+        (`0004`-`0007`): 5/5 savegames identical, 1558/1558 oracle certificates, 1087 tests pass, 12/12 labels.
+        Use `g-all` (or `g-sleep`) with `ENGINE=<path>`; the earlier `sleep*` variants have the old guard.
+  - [x] SECOND REVIEW 22:15-22:41: Codex's re-review found one more path in `0005`, a Sleep in a script thread
+        (a second VM; `newthread` is not registered in the standard engine, so it is not reachable). Closed in
+        public commit 2e3c91fe, plus a tenth regression test. `g-sleep` (sha256 3fad8455...) and `g-all`
+        (7e225035...) were rebuilt from that commit's patch files and all four gates passed again on those
+        exact binaries: 5/5 savegames, 1558/1558 certificates, 1088 tests, 12/12 labels.
+  - [x] ENGINE + POOL, label-gated on 24 states by the main session (22:36-22:40, on mains, under load): per
+        label 24.5 worker-s with the default engine, 15.7 with `g-all`, 8.9 with `g-all` + `RH17M_POOL=1`;
+        compare-labels 24/24 identical for both fast arms. The pool's LAUNCH DEFAULT IS UNCHANGED: setting
+        `ENGINE` and `POOL` defaults in `scripts/launch.sh` and restarting the paused pipeline are the user's
+        calls. Still unticked for the pool: the one-hour memory soak (not run).
+  - Trap: `openttd -h` on this dedicated build does not exit and ignores SIGTERM; never use it as a sanity
+    check. Earlier engine builds of this day are in `data/engines/unfixed-guard/` (old guard, do not use).
+  - Final, on battery, vs the default engine: fresh 4.31 -> 1.76 ms/day (2.4x), 148 veh 7.38 -> 4.08 (1.8x)
+    (measured on the second version; not re-measured after the thread guard).
+  - Public repo: branch `engine/fast-forward`, draft PR #35 (pushed, head 2e3c91fe). This repo: branch
+    `perf/engine-fast-forward`, PR #10 (pushed). The Mac slept 19:07-20:34; long runs need `caffeinate -i`.
+  - Not done: launch defaults unchanged (no `ENGINE` default), no 25-min labelling window with the new
+    engine, the profile-guided build is not gated, nothing measured on Linux in this lane.
 - Now: [→] expert iteration: run the oracle and search policies on the TRAIN maps, train on those decisions,
   then re-run search:3 vs its control: the model's edge over random candidates is the number to move.
   - CORRECTION 2026-11-10: the ~1,300 oracle/search decisions already on disk are all on `-dev-` maps

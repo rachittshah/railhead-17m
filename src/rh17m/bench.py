@@ -297,11 +297,12 @@ def measure_step(savegame: Path, prefix: tuple[str, ...] = (), binary: Path | No
 
 
 def compare_step(savegame: Path, variant: Path | None = None, prefix: tuple[str, ...] = (), repeat: int = 3,
-                 days: int = 91) -> dict:
+                 days: int = 91, stock: Path | None = None) -> dict:
     """``measure_step`` of the stock engine vs a variant (another binary and/or a launch ``prefix``), one
     fresh load and one ``days`` step per arm per repeat, arms alternating so drift hits both. ``ratio`` is
-    variant over stock ms/day (< 1 = faster)."""
-    stock = stock_engine()
+    variant over stock ms/day (< 1 = faster). ``stock`` names another reference engine, to compare two
+    variants head to head."""
+    stock = stock or stock_engine()
     ms: dict[str, list[float]] = {"stock": [], "variant": []}
     for _ in range(repeat):
         ms["stock"].append(measure_step(savegame, binary=stock, days=days, n=1)["ms_per_day"])
@@ -319,6 +320,7 @@ def _step_main(argv: list[str]) -> int:
 
     p = argparse.ArgumentParser(prog="rh17m bench step", description=compare_step.__doc__)
     p.add_argument("--binary", type=Path, default=None, help="variant engine (default: the stock engine)")
+    p.add_argument("--stock", type=Path, default=None, help="reference engine (default: railhead's stock one)")
     p.add_argument("--prefix", default="", help='variant launch prefix, e.g. "taskpolicy -a -l 0"')
     p.add_argument("--save", type=Path, default=DATA / "states" / f"{PINNED_STATE}.sav")
     p.add_argument("--repeat", type=int, default=3)
@@ -326,9 +328,12 @@ def _step_main(argv: list[str]) -> int:
     a = p.parse_args(argv)
     if a.binary is None and not a.prefix:
         p.error("give a variant: --binary and/or --prefix")
-    if a.binary is not None and not a.binary.is_file():
-        p.error(f"no such engine binary: {a.binary}")
-    res = compare_step(a.save, a.binary, tuple(a.prefix.split()), a.repeat, a.days)
+    for b in (a.binary, a.stock):
+        if b is not None and not b.is_file():
+            p.error(f"no such engine binary: {b}")
+    # A relative path would be resolved against each server's work directory, not this one.
+    binary, stock = (b.resolve() if b is not None else None for b in (a.binary, a.stock))
+    res = compare_step(a.save, binary, tuple(a.prefix.split()), a.repeat, a.days, stock)
     print(f"stock   {res['stock_ms_per_day']:7.2f} ms/day  {res['stock']}")
     print(f"variant {res['variant_ms_per_day']:7.2f} ms/day  {res['variant']}")
     print(f"ratio {res['ratio']:.3f}  ({res['faster_pct']:+.1f}% faster)")
@@ -371,25 +376,35 @@ def pick_saves(root: Path, n: int = 5, pinned: str | None = PINNED_STATE) -> lis
 
 
 def run_arm(save: Path, binary: Path, days: int, seed: int) -> dict:
-    """Load ``save`` on engine ``binary``, reseed, step ``days``: the game's identity afterwards (checksum and
-    tick count) and the wall seconds it took."""
+    """Load ``save`` on engine ``binary``, reseed, step ``days``: the game's identity afterwards (checksum,
+    tick count and the sha256 of an uncompressed savegame) and the wall seconds it took. The bridge checksum
+    covers dates, money, loans and vehicles; the savegame also holds the map, the random state, every pool and
+    the scripts, and two runs of one engine write it byte for byte the same (checked 2026-11-30)."""
+    import hashlib
+
+    from rh17m.labels import fast_saves
+
     t0 = time.perf_counter()
-    with engine(binary), tempfile.TemporaryDirectory(prefix="rh17m-det-") as tmp:
+    with engine(binary), fast_saves("none"), tempfile.TemporaryDirectory(prefix="rh17m-det-") as tmp:
         w = World.load(Path(tmp) / "w", Path(save))
         try:
             out = w.admin.rcon(f"reseed {seed & 0xFFFFFFFF}")
             if not out or not out[0].startswith("Reseeded"):
                 raise RuntimeError(f"engine lacks the reseed patch: {out!r}")
             w.step(days=days, timeout=3600)
-            return {"checksum": w.call("checksum"), "ticks": w.state()["ticks"],
-                    "s": round(time.perf_counter() - t0, 1)}
+            s = round(time.perf_counter() - t0, 1)  # the save below is not part of the step
+            arm = {"checksum": w.call("checksum"), "ticks": w.state()["ticks"], "s": s}
+            arm["save"] = hashlib.sha256(w.save(Path(tmp) / "after.sav").read_bytes()).hexdigest()
+            return arm
         finally:
             w.close()
 
 
 def mismatches(a: dict, b: dict) -> list[str]:
-    """The game-state fields (checksum, ticks) in which two arms differ; wall time is not state."""
-    return [k for k in ("checksum", "ticks") if a.get(k) != b.get(k)]
+    """The game-state fields (checksum, ticks, and the full save when either arm carries one) in which two
+    arms differ; wall time is not state."""
+    keys = ["checksum", "ticks"] + (["save"] if "save" in a or "save" in b else [])
+    return [k for k in keys if a.get(k) != b.get(k)]
 
 
 def measure_determinism(saves: list[Path], binary: Path, days: int = 728, seed: int = 1,
@@ -414,7 +429,7 @@ def measure_determinism(saves: list[Path], binary: Path, days: int = 728, seed: 
 def _identity(arm: dict) -> str:
     c = arm["checksum"]  # railhead's checksum is {date, h, ticks, vehicles}
     state = f"h={c['h']} date={c['date']} vehicles={c['vehicles']}" if isinstance(c, dict) else str(c)
-    return f"{state} ticks={arm['ticks']}"
+    return f"{state} ticks={arm['ticks']}" + (f" save={arm['save'][:12]}" if arm.get("save") else "")
 
 
 def _determinism_main(argv: list[str]) -> int:

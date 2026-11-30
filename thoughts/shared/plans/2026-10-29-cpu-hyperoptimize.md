@@ -363,6 +363,132 @@ erasevolume APFS rh17m-tmp`, export `TMPDIR` for the label windows; detach in `s
 | baseline | 22 workers, taskpolicy -a, uncompressed temp saves | 394 | 5.3 | 60 | - |
 | 2 (partial) | pipelined site search, 24 states, 2 x 5 workers | - | - | 38.8 -> 18.8 | build half: kept; remaining build time is server starts (fork per option) -> Phase 3 |
 
+### Engine speed hillclimb, 2026-11-30 (one server; patches in the public repo, draft PR #35)
+
+Harness: `rh17m bench step`, 365 game days, alternating arms, both arms under `taskpolicy -a`, 5 runs unless
+noted. "Fresh" is the start of arena-train-0201 (512 x 512, no vehicles); "148 veh" is the pinned state
+arena-train-0201.teacher-claude-opus-5-5.w031. The same binary against itself differs by about 2%. Numbers are
+ms per game day, reference -> variant. The Mac was on battery and other agents ran at times; the Mac slept
+from 19:07 to 20:34, and no step timing spans that window.
+
+| lever | fresh | 148 veh | gates | verdict |
+|---|---|---|---|---|
+| baseline: default engine | 4.2-4.6 | 7.3-7.8 | - | - |
+| `0004` stdin poll, default flags (vs default engine) | 4.59 -> 3.94 (+14%) | not re-measured | 2026-10-29 | already kept |
+| `0005` script `Sleep` without a C++ exception (vs `0004`) | 3.80 -> 1.76 (+54%, 2.2x) | 6.99 -> 4.78 (+32%) | all four pass, see below | **kept** |
+| poll every socket and stdin once per 64 ticks while fast-forwarding (on `0005`) | 1.80 -> 1.66 (+7.8%) | 4.70 -> 4.49 (+4.5%) | determinism 5/5 only | dropped: it delays admin reads during a step (a request that was answered ERR_BUSY could be accepted after the step), and it is under 5% on the vehicle state |
+| poll only the idle sockets less often: game listener, UDP, content and coordinator clients (on `0005`) | 1.77 -> 1.70 (+4.0%) | 4.68 -> 4.59 (+1.9%) | not run | dropped: under 5% |
+| `0006` skip the frame rate clock readings on an unlimited-speed dedicated server (on `0005`) | 1.78 -> 1.76 (+1.1%, 7 runs) | 4.81 -> 4.53 (+5.8%, 7 runs) | all four pass, as a set with `0007` | **kept** |
+| `0007` no viewport updates for shadows, rotors and effect vehicles on a dedicated server (on `0006`) | 1.74 -> 1.73 (+0.6%) | 4.49 -> 4.04 (+10.0%) | all four pass, as a set with `0006` | **kept** |
+| tile loop prefetch, 8 visits ahead (on `0006`) | 1.82 -> 1.74 (+4.4%) | 4.63 -> 4.48 (+3.2%) | not run | dropped on the Mac: under 5%. Untested on an x86 CPU with a small cache; the diff is in `data/engines/dropped/` |
+| `-mcpu=apple-m4` (on `0005`) | -0.6% | +0.2% | - | dropped |
+| `-mcpu=apple-m4 -flto=thin` (on `0005`) | +1.1% | +2.7% | - | dropped: under 5% |
+| `-mcpu=apple-m4 -flto` (on `0005`) | +1.7% | +3.8% | - | dropped alone: under 5% |
+| profile-guided build, default flags (on the first `0006`) | +1.1% | 4.53 -> 4.26 (+6.0%) | not run | built, not gated |
+| `-mcpu=apple-m4 -flto` + profile (on the first `0006`) | 1.78 -> 1.74 (+2.2%) | 4.53 -> 4.05 (+10.6%) | not run | built, not gated |
+| **final, gated: `0004`+`0005` from the fixed patch files (`data/engines/g-sleep`), vs the default engine** | 4.22 -> 1.75 (2.4x) | 7.38 -> 4.79 (1.5x) | all four pass | **kept** |
+| **final, gated: `0004`-`0007` from the fixed patch files (`data/engines/g-all`), vs the default engine** | 4.31 -> 1.76 (2.4x) | 7.38 -> 4.08 (1.8x) | all four pass | **kept** |
+| **`g-all` + `RH17M_POOL=1`, per label (main session, 24 states, 6 workers, 1 seed, on mains, under load)** | - | - | labels 24/24 identical, see below | pool label-gated; launch default unchanged |
+| `-mcpu=apple-m4 -flto` + profile on `0004`-`0007` (first versions, `data/engines/unfixed-guard/f-max2`, on mains) | 1.19 -> 1.18 (+0.8%) | 2.69 -> 2.47 (+8.2%) | not run | built, not gated |
+
+**Review finding, 2026-11-30 21:45 (Codex, read-only; reproduced here):** the first `0005` took its fast path
+whenever the VM was being resumed at native call depth 2. A native `Sleep` reached as a metamethod
+(`delegate { _get = GSController.Sleep }`) is also at depth 2, but that call site cannot suspend: the script
+ran on, and the engine process exited (reproduced: both probe scripts, engine exit code 2; the default engine
+keeps running and the script dies of its own error). The bridge GameScript makes only ordinary calls, so the
+four gates below could not see this. Fix (public commit bb824d84): the fast path is taken only for the native
+that the call instruction of the resumed `Execute` runs directly, and `Resume` reports it only when the VM is
+suspended; everything else throws as before. `0006` was reworked in the same commit so that no zero
+timestamp is stored (the `fps` console command shows the last values from a limited speed). New tests in the
+public repo, `tests/integration/test_engine_optional_patches.py` (9 tests: Sleep from the main loop, a nested
+function, try/catch, a generator, at the end of the opcode budget, as a native metamethod twice, from an AI;
+`fps` across speed changes): 9 pass on the default engine and on the fixed patches, the two metamethod tests
+fail on the first `0005`. **The gates recorded below were run on the first versions and are being repeated
+on the fixed patch files.**
+
+Gates for the first `0005` (variant `data/engines/sleep/openttd`, default flags, `0004`+`0005`):
+- `bench determinism`: 5/5 saves of 0-264 vehicles identical after 728 days, including the sha256 of an
+  uncompressed savegame (new in this round: the bridge checksum does not cover the map or the random state).
+  Negative control (another reseed): mismatch in checksum and savegame.
+- `railhead recheck tasks --shard 0/12 --jobs 8`: 130 checked, 0 mismatches.
+- railhead test suite under the variant: 1078 passed, 4 skipped, 2 xfailed.
+- `bench compare-labels`, 12 states of 0-219 vehicles labelled with each engine (1 seed, 6 workers): no
+  differing record. Wall time for the 12 labels: 128.7 s with the default engine, 92.7 s with the variant.
+
+Gates for the first `0004`-`0007` together (variant `data/engines/sleep-nopf-vp/openttd`, default flags):
+- `bench determinism`: 5/5 saves identical after 728 days, savegame bytes included; negative control mismatch.
+- `railhead recheck tasks`: the shard 0/12 (130 of 130) and then the whole catalog, 1558 checked, 0 mismatches.
+- railhead test suite under the variant: 1078 passed, 4 skipped, 2 xfailed.
+- `bench compare-labels` on the same 12 states: no differing record. The 12 labels took 63.8 s of labelling
+  (128.7 s with the default engine; 6 workers, 1 seed).
+
+**Gates repeated on the fixed patch files (public commit bb824d84), 2026-11-30 21:53-22:11.** Two engines built
+by `engine/build.sh` from the patch files, default flags: `data/engines/g-sleep` (`0004`+`0005`) and
+`data/engines/g-all` (`0004`-`0007`). Both, separately:
+- `bench determinism`: 5/5 saves identical after 728 days, savegame bytes included; negative control mismatch.
+- `railhead recheck tasks --jobs 5` over the whole catalog: 1558 checked, 0 mismatches.
+- railhead test suite under the variant, now with the 9 new tests: 1087 passed, 4 skipped, 2 xfailed.
+- `bench compare-labels` on the same 12 states: no differing record.
+Absolute ms/day depend on power: on mains the Mac is about 1.45x faster than on battery for every engine
+(default 2.93 / 4.94, `0004`-`0007` 1.22 / 2.70 ms per game day, fresh / 148 veh); ratios are the same. All
+pairs in the table except the `f-max2` row were measured on battery.
+
+**Second review and third version of `0005`, 2026-11-30 22:15-22:41 (public commit 2e3c91fe).** Codex's
+re-review of the fixed patch (static, "yes with conditions") confirmed the call-instruction guard for
+`_OP_CALL`, `_OP_TAILCALL`, generators and native constructors, and found one more path: a `Sleep` in a script
+thread runs on a second VM, while the guard looked only at the main VM. `newthread` is not registered in the
+standard engine, so neither Codex nor I could reach it; it is closed anyway (the shared state records the VM
+whose native runs innermost, and the fast path needs it to be the resumed VM). One more test (`t[1]++`
+through `_get = Sleep`), 10 in the file now: 10 pass on the default engine and on the patch, the three
+metamethod tests fail on the first `0005`. `g-sleep` and `g-all` were rebuilt from the patch files of 2e3c91fe
+(sha256 3fad8455... and 7e225035...) and **all four gates were run again on those exact binaries, both
+separately**: determinism 5/5 with identical savegames and a mismatching negative control; the whole oracle
+catalog, 1558 of 1558; the test suite, 1088 passed, 4 skipped, 2 xfailed; compare-labels, 12 of 12 identical.
+Step speed was not re-measured after the thread guard (two pointer stores per native call).
+
+**Engine + pool, end to end (measured by the main session, about 22:36-22:40, Mac on mains, these gates
+running at the same time, so the absolute times are under load).** 24 states (the 12 gate states plus 12
+train-split states, one per map, 0-8 vehicles), `rh17m label --workers 6 --seeds 1`, engine `g-all`
+(sha256 7e225035...):
+
+| arm | per label, worker-seconds (total / build / rollouts) | wall for 24 labels |
+|---|---|---|
+| default engine, no pool | 24.5 / 6.2 / 18.3 | 113 s |
+| `g-all`, no pool | 15.7 / 6.2 / 9.5 | 74 s |
+| `g-all`, `RH17M_POOL=1` | 8.9 / 2.3 / 6.5 | 49 s |
+
+Gate for that row: `bench compare-labels`, default vs `g-all` 24 of 24 identical, default vs `g-all` + pool 24
+of 24 identical. With the fast-start branch of the public repo on `PYTHONPATH` (its PR 36): rh17m unit tests
+170 passed, `tests/integration/test_label_engine.py` passed, `rh17m bench pool --count 3` 4 of 4 pooled games
+identical to fresh ones with 1 server start in the pooled arm, load about 540 ms fresh vs about 150 ms pooled.
+Still unticked for the pool: the one-hour memory soak (Phase 3). Not run.
+
+Review conditions on the other two patches (Codex): `0006` changes what the `fps` console command shows on a
+dedicated server (stale values at unlimited speed; no zero timestamps after the rework; a test steps at speed
+100, 0, 100). `0007` must not be used on a server that draws viewports; this repo's dedicated server cannot
+(null blitter), `screenshot minimap` does not use vehicle positions, and cinema close-ups use the GUI build.
+
+Left, ranked (profile of the first `0005`+`0006` engine; shares are `sample` estimates, which were wrong before):
+1. Tile loop, about 78% of a no-vehicle tick (clear, tree, water tiles). The prefetch gave 3-4% here; untried on
+   a small-cache x86 CPU, where the 3 MB map does not fit the cache (diff in `data/engines/dropped/`).
+2. Vehicle ticks, about half of a 148-aircraft tick (aircraft movement, shadows' ground height, smoke).
+3. Profile-guided + LTO build: +8% on the vehicle state, about 1% without vehicles; Mac-only recipe, not gated,
+   and the profile must be retrained on the final patches (`data/engines/pgo`).
+4. GameScript bytecode per tick, about 7% without vehicles; removing it means changing the sealed GameScript.
+5. Socket polls per tick, 2-4% (`select` on the admin and game listeners, UDP `recvfrom`): the safe form
+   (idle sockets only) measured under 5%.
+
+What the profiles said, and how far to trust them: `sample` on the default engine put 47% of the main thread
+in stdin and socket calls and 14% in the GameScript. The measured costs are the other way round: the
+per-tick exception of the GameScript's `Sleep(1)` cost about 2.0 ms per game day (27 us per tick), the stdin
+`select` with a 1 us timeout about 0.65, and all socket polls together about 0.15. The blocking `select`
+skews the samples; build-and-measure is the only number to trust here. Thin LTO does not make unwinding
+slower: with the exception still in, `-mcpu=apple-m4 -flto=thin` was 3.6% faster than default flags.
+
+Profile of the `0005`+`0006` engine (what is left): on the fresh state the tile loop is about 78% of the main
+thread (clear, tree and water tiles), the GameScript about 7%, industries 3%. With 148 aircraft, vehicle
+ticks are about half and the tile loop about a third.
+
 ## Testing Strategy
 
 ### Unit Tests
