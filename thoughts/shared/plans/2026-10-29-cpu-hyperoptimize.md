@@ -388,7 +388,22 @@ from 19:07 to 20:34, and no step timing spans that window.
 | `-mcpu=apple-m4 -flto` + profile (on `0006`) | 1.78 -> 1.74 (+2.2%) | 4.53 -> 4.05 (+10.6%) | not run | built, not gated |
 | **`0004`+`0005`+`0006`, default flags, vs the default engine** | 4.38 -> 1.77 (2.5x) | 7.41 -> 4.54 (1.6x) | `0006` not gated | - |
 
-Gates for `0005` (variant `data/engines/sleep/openttd`, default flags, `0004`+`0005`):
+**Review finding, 2026-11-30 21:45 (Codex, read-only; reproduced here):** the first `0005` took its fast path
+whenever the VM was being resumed at native call depth 2. A native `Sleep` reached as a metamethod
+(`delegate { _get = GSController.Sleep }`) is also at depth 2, but that call site cannot suspend: the script
+ran on, and the engine process exited (reproduced: both probe scripts, engine exit code 2; the default engine
+keeps running and the script dies of its own error). The bridge GameScript makes only ordinary calls, so the
+four gates below could not see this. Fix (public commit bb824d84): the fast path is taken only for the native
+that the call instruction of the resumed `Execute` runs directly, and `Resume` reports it only when the VM is
+suspended; everything else throws as before. `0006` was reworked in the same commit so that no zero
+timestamp is stored (the `fps` console command shows the last values from a limited speed). New tests in the
+public repo, `tests/integration/test_engine_optional_patches.py` (9 tests: Sleep from the main loop, a nested
+function, try/catch, a generator, at the end of the opcode budget, as a native metamethod twice, from an AI;
+`fps` across speed changes): 9 pass on the default engine and on the fixed patches, the two metamethod tests
+fail on the first `0005`. **The gates recorded below were run on the first versions and are being repeated
+on the fixed patch files.**
+
+Gates for the first `0005` (variant `data/engines/sleep/openttd`, default flags, `0004`+`0005`):
 - `bench determinism`: 5/5 saves of 0-264 vehicles identical after 728 days, including the sha256 of an
   uncompressed savegame (new in this round: the bridge checksum does not cover the map or the random state).
   Negative control (another reseed): mismatch in checksum and savegame.
@@ -397,7 +412,7 @@ Gates for `0005` (variant `data/engines/sleep/openttd`, default flags, `0004`+`0
 - `bench compare-labels`, 12 states of 0-219 vehicles labelled with each engine (1 seed, 6 workers): no
   differing record. Wall time for the 12 labels: 128.7 s with the default engine, 92.7 s with the variant.
 
-Gates for `0004`-`0007` together (variant `data/engines/sleep-nopf-vp/openttd`, default flags):
+Gates for the first `0004`-`0007` together (variant `data/engines/sleep-nopf-vp/openttd`, default flags):
 - `bench determinism`: 5/5 saves identical after 728 days, savegame bytes included; negative control mismatch.
 - `railhead recheck tasks`: the shard 0/12 (130 of 130) and then the whole catalog, 1558 checked, 0 mismatches.
 - railhead test suite under the variant: 1078 passed, 4 skipped, 2 xfailed.
